@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meu Player de Música</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #121212; color: #fff; display: flex; flex-direction: column; align-items: center; padding: 40px 20px; }
+    .busca { display: flex; gap: 10px; margin-bottom: 30px; width: 100%; max-width: 500px; }
+    input { flex: 1; min-width: 0; padding: 12px; border-radius: 6px; border: none; font-size: 16px; }
+    button { padding: 12px 20px; background: #1db954; color: #fff; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; font-weight: bold; }
+    button:hover { background: #1ed760; }
+    #player-container { width: 100%; max-width: 560px; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
+    #resultados { width: 100%; max-width: 560px; }
+    #resultados button { display: block; width: 100%; margin-bottom: 8px; background: #282828; text-align: left; }
+    #fila { width: 100%; max-width: 560px; }
+    #resultados div { margin-bottom: 14px; }
+    #resultados button, #fila button { display: inline-block; width: auto; margin: 4px 8px 0 0; padding: 8px 12px; }
+    li { margin-bottom: 8px; }
+    main { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 24px; width: 100%; max-width: 1300px; align-items: start; }
+    main section { min-width: 0; }
+    #player-container { pointer-events: none; }
+    #player-container.liberar { pointer-events: auto; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    iframe { width: 100%; height: 100%; border: none; }
+  </style>
+</head>
+<body>
+  <h1>Buscar e Tocar Música</h1>
+
+  <main>
+    <section>
+      <h2>Escolher música</h2>
+      <div class="busca">
+        <input type="text" id="campoBusca" placeholder="Música ou artista...">
+        <button onclick="buscarMusica()">Buscar</button>
+      </div>
+      <p id="aviso" role="status"></p>
+      <div id="resultados"></div>
+    </section>
+
+    <section>
+      <h2>Tocando agora</h2>
+      <div id="player-container"></div>
+      <p id="atual">Nenhuma música tocando</p>
+    </section>
+
+    <section>
+      <h2>Fila de espera</h2>
+      <ol id="fila"></ol>
+    </section>
+  </main>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    // Cole aqui a sua chave NOVA da YouTube Data API v3
+    const API_KEY = 'AIzaSyBbpf6VfNz6AHUWMhsTMc91bROoRZJPjc0';
+
+    async function buscarMusica() {
+      const termo = document.getElementById('campoBusca').value.trim();
+      if (!termo) return;
+
+      const endpoint = 'https://www.googleapis.com/youtube/v3/search';
+      const query = encodeURIComponent(termo);
+      const url = `${endpoint}?part=snippet&maxResults=10&videoSyndicated=true&videoCategoryId=10&q=${query}&type=video&videoEmbeddable=true&key=${API_KEY}`;
+
+      try {
+        const resposta = await fetch(url);
+        const dados = await resposta.json();
+
+        if (dados.error) {
+          alert('Erro do Google: ' + dados.error.message);
+        } else if (dados.items && dados.items.length > 0) {
+          mostrarResultados(dados.items);
+        } else {
+          alert('Nenhuma música encontrada.');
+        }
+      } catch (erro) {
+        console.error('Erro ao buscar:', erro);
+        alert('Erro de conexão. Verifique sua internet.');
+      }
+    }
+
+    const $ = id => document.getElementById(id);
+    let player;
+    let fila = [];
+    let tocando = false;
+
+    function criarBotao(texto, acao) {
+      const b = document.createElement('button');
+      b.textContent = texto;
+      b.onclick = acao;
+      return b;
+    }
+
+    // abre em outra aba, sem parar a música que está tocando aqui
+    function criarLink(videoId) {
+      const a = document.createElement('a');
+      a.textContent = 'Ver no YouTube';
+      a.href = 'https://www.youtube.com/watch?v=' + videoId;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.style.color = '#1ed760';
+      return a;
+    }
+
+    function mostrarResultados(itens) {
+      $('resultados').innerHTML = '';
+      $('aviso').textContent = 'Confira e coloque na fila:';
+      itens.forEach(item => {
+        // o YouTube manda o título com códigos como &amp;, aqui eles viram texto normal
+        const titulo = new DOMParser().parseFromString(item.snippet.title, 'text/html').body.textContent;
+        const musica = { id: item.id.videoId, titulo: titulo };
+        const linha = document.createElement('div');
+        const capa = document.createElement('img');
+        capa.src = item.snippet.thumbnails.default.url;
+        capa.alt = '';
+        linha.append(capa, document.createElement('br'), titulo + ' (' + item.snippet.channelTitle + ')', document.createElement('br'),
+          criarLink(musica.id), 
+          criarBotao('Pôr na fila', () => adicionar(musica)));
+        $('resultados').append(linha);
+      });
+    }
+
+    function criarPlayer(caixa, videoId, events) {
+      $(caixa).innerHTML = '<div></div>';
+      return new YT.Player($(caixa).firstChild, {
+        width: '100%', height: '100%', videoId: videoId,
+        playerVars: { autoplay: 1, controls: 0, disablekb: 1 },
+        // a música que está tocando não recebe foco do teclado
+        events: { ...events, onReady: e => e.target.getIframe().tabIndex = -1 }
+      });
+    }
+
+    function adicionar(musica) {
+      fila.push(musica);
+      if (tocando) mostrarFila();
+      else proxima();
+    }
+
+    function proxima() {
+      if (player) player.destroy();
+      player = null;
+      const musica = fila.shift();
+      tocando = Boolean(musica);
+      mostrarFila();
+      if (!musica) {
+        $('atual').textContent = 'Nenhuma música tocando';
+        $('player-container').innerHTML = '';
+        return;
+      }
+      $('atual').textContent = musica.titulo;
+      $('player-container').className = '';
+      player = criarPlayer('player-container', musica.id, {
+        onAutoplayBlocked: () => $('player-container').classList.add('liberar'),
+        onStateChange: e => {
+          if (e.data === YT.PlayerState.PLAYING) $('player-container').classList.remove('liberar'); if (e.data === YT.PlayerState.ENDED) proxima(); },
+        onError: () => proxima()
+      });
+    }
+
+    function mostrarFila() {
+      $('fila').innerHTML = '';
+      fila.forEach((musica, i) => {
+        const li = document.createElement('li');
+        li.append(musica.titulo + ' ', criarBotao('Remover', () => { fila.splice(i, 1); mostrarFila(); }));
+        $('fila').append(li);
+      });
+    }
+
+    document.getElementById('campoBusca').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') buscarMusica();
+    });
+  </script>
+</body>
+</html>
